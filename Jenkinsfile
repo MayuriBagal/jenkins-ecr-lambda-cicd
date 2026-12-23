@@ -21,10 +21,16 @@ pipeline {
 
         stage('Test Docker Image') {
             steps {
-                sh 'docker run -d --name flask-test -p 5001:5000 flask-ecr-lambda:${BUILD_NUMBER}'
-                sh 'sleep 5'
-                sh 'curl -f http://localhost:5001/health'
-                sh 'docker rm -f flask-test'
+                script {
+                    def testName = "flask-test-${BUILD_NUMBER}"
+                    try {
+                        sh "docker run -d --name ${testName} flask-ecr-lambda:${BUILD_NUMBER}"
+                        sh 'sleep 5'
+                        sh "docker exec ${testName} python -c 'import urllib.request; print(urllib.request.urlopen(\"http://localhost:5000/health\").read().decode())'"
+                     } finally {
+                        sh "docker rm -f ${testName} || true"
+                     }
+                     }
             }
         }
     }
