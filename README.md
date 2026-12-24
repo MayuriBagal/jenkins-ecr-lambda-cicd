@@ -80,6 +80,10 @@ Future Enhancements
 Project Screenshots
 
 - Jenkins Successful Pipeline
+  ![Jenkins Successful Pipeline](
+  jenkins-success.png)
+  
 - Amazon ECR Repository
+
 - AWS Lambda Deployment
 - Successful Lambda Health Test
