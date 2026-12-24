@@ -90,4 +90,7 @@ Project Screenshots
 - AWS Lambda Deployment
   ![AWS Lambda Deployment](
   lambda-deployment.png)
+
 - Successful Lambda Health Test
+![Successful Lambda Health Test](
+lambda-health-test.png)
