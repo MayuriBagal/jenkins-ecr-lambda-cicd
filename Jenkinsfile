@@ -15,7 +15,7 @@ pipeline {
 
         stage('Build Docker Image') {
             steps {
-                sh 'docker build -t flask-ecr-lambda:${BUILD_NUMBER} .'
+                sh "docker build --platform linux/amd64 --provenance=false -t ${IMAGE_NAME}:${BUILD_NUMBER} ."
             }
         }
 
