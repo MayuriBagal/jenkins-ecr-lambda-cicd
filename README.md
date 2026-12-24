@@ -84,6 +84,8 @@ Project Screenshots
   jenkins-success.png)
   
 - Amazon ECR Repository
+  ![Amazon ECR Repository](
+  ecr-images.png)
 
 - AWS Lambda Deployment
 - Successful Lambda Health Test
