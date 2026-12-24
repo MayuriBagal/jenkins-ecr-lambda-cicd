@@ -1,13 +1,9 @@
-FROM python:3.11-slim
+FROM public.ecr.aws/lambda/python:3.11
 
-WORKDIR /app
+COPY app/requirements.txt ${LAMBDA_TASK_ROOT}
 
-COPY app/requirements.txt .
+RUN pip install --no-cache-dir -r ${LAMBDA_TASK_ROOT}/requirements.txt
 
-RUN pip install --no-cache-dir -r requirements.txt
+COPY app/ ${LAMBDA_TASK_ROOT}
 
-COPY app/ .
-
-EXPOSE 5000
-
-CMD ["gunicorn", "--bind", "0.0.0.0:5000", "app:app"]
+CMD ["app.handler"]
