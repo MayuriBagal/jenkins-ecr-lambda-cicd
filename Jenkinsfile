@@ -2,77 +2,179 @@ pipeline {
     agent any
 
     environment {
-        IMAGE_NAME = 'flask-ecr-lambda'
-        AWS_DEFAULT_REGION = 'us-east-1'
-        ECR_REPOSITORY = 'flask-ecr-lambda'
+        AWS_REGION = 'us-east-1'
+        ECR_REPO = 'flask-ecr-lambda'
+        AWS_CREDENTIALS = 'aws-ecr-credentials'
+        IMAGE_TAG = "${BUILD_NUMBER}"
     }
 
     stages {
+
         stage('Checkout') {
             steps {
-                git branch: 'main',
-                    url: 'https://github.com/MayuriBagal/jenkins-ecr-lambda-cicd.git'
+                checkout scm
+            }
+        }
+
+        stage('AWS ECR Login') {
+            steps {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "${AWS_CREDENTIALS}",
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    )
+                ]) {
+                    sh '''
+                        set -e
+
+                        export AWS_DEFAULT_REGION=$AWS_REGION
+
+                        AWS_ACCOUNT_ID=$(aws sts get-caller-identity \
+                            --query Account --output text)
+
+                        ECR_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO
+
+                        aws ecr get-login-password --region $AWS_REGION |
+                        docker login --username AWS --password-stdin \
+                            $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+
+                        echo "ECR Login Successful"
+                    '''
+                }
             }
         }
 
         stage('Build Docker Image') {
             steps {
                 sh '''
+                    set -e
+
                     docker build \
-                    --platform linux/amd64 \
-                    --provenance=false \
-                    -t ${IMAGE_NAME}:${BUILD_NUMBER} .
+                        --platform linux/amd64 \
+                        --provenance=false \
+                        -t $ECR_REPO:$IMAGE_TAG .
                 '''
             }
         }
 
         stage('Test Docker Image') {
             steps {
-                script {
-                    def testName = "flask-test-${BUILD_NUMBER}"
+                sh '''
+                    set -e
 
-                    try {
-                        sh """
-                            docker run -d --name ${testName} \
-                            -p 9000:8080 \
-                            ${IMAGE_NAME}:${BUILD_NUMBER}
-                        """
+                    CONTAINER_NAME=flask-test-$BUILD_NUMBER
 
-                        sh 'sleep 5'
+                    docker rm -f $CONTAINER_NAME 2>/dev/null || true
 
-                        sh '''
-                            curl -s -X POST \
-                            http://host.docker.internal:9000/2015-03-31/functions/function/invocations \
-                            -d '{"version":"2.0","routeKey":"GET /health","rawPath":"/health","rawQueryString":"","headers":{},"requestContext":{"http":{"method":"GET","path":"/health"}},"isBase64Encoded":false}' \
-                            | grep healthy
-                        '''
-                    } finally {
-                        sh "docker rm -f ${testName} || true"
-                    }
-                }
+                    docker run -d \
+                        --name $CONTAINER_NAME \
+                        $ECR_REPO:$IMAGE_TAG
+
+                    sleep 5
+
+                    docker exec $CONTAINER_NAME python -c '
+import json
+import urllib.request
+import time
+
+event = {
+    "version": "2.0",
+    "routeKey": "GET /health",
+    "rawPath": "/health",
+    "rawQueryString": "",
+    "headers": {
+        "host": "localhost"
+    },
+    "requestContext": {
+        "http": {
+            "method": "GET",
+            "path": "/health",
+            "sourceIp": "127.0.0.1",
+            "userAgent": "Jenkins"
+        }
+    },
+    "isBase64Encoded": False
+}
+
+payload = json.dumps(event).encode()
+
+for attempt in range(10):
+    try:
+        request = urllib.request.Request(
+            "http://localhost:8080/2015-03-31/functions/function/invocations",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+
+        with urllib.request.urlopen(request, timeout=10) as response:
+            result = json.loads(response.read().decode())
+            print(result)
+
+            assert result["statusCode"] == 200
+            assert "healthy" in result["body"]
+            break
+
+    except Exception as error:
+        if attempt == 9:
+            raise error
+        time.sleep(2)
+
+print("Lambda Health Test Passed")
+'
+                '''
             }
         }
 
-        stage('Push Image to AWS ECR') {
+        stage('Push Image to ECR') {
             steps {
-                withCredentials([usernamePassword(
-                    credentialsId: 'aws-ecr-credentials',
-                    usernameVariable: 'AWS_ACCESS_KEY_ID',
-                    passwordVariable: 'AWS_SECRET_ACCESS_KEY'
-                )]) {
+                withCredentials([
+                    usernamePassword(
+                        credentialsId: "${AWS_CREDENTIALS}",
+                        usernameVariable: 'AWS_ACCESS_KEY_ID',
+                        passwordVariable: 'AWS_SECRET_ACCESS_KEY'
+                    )
+                ]) {
                     sh '''
-                        AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+                        set -e
 
-                        ECR_URI="${AWS_ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com"
+                        export AWS_DEFAULT_REGION=$AWS_REGION
 
-                        aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin $ECR_URI
+                        AWS_ACCOUNT_ID=$(aws sts get-caller-identity \
+                            --query Account --output text)
 
-                        docker tag ${IMAGE_NAME}:${BUILD_NUMBER} ${ECR_URI}/${ECR_REPOSITORY}:${BUILD_NUMBER}
+                        ECR_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO
 
-                        docker push ${ECR_URI}/${ECR_REPOSITORY}:${BUILD_NUMBER}
+                        docker tag $ECR_REPO:$IMAGE_TAG $ECR_URI:$IMAGE_TAG
+
+                        docker push $ECR_URI:$IMAGE_TAG
+
+                        echo "Image Successfully Pushed to ECR"
+                        echo "Image Tag: $IMAGE_TAG"
                     '''
                 }
             }
+        }
+    }
+
+    post {
+        always {
+            sh '''
+                docker logs flask-test-$BUILD_NUMBER 2>/dev/null || true
+
+                docker rm -f flask-test-$BUILD_NUMBER 2>/dev/null || true
+
+                docker rmi $ECR_REPO:$IMAGE_TAG 2>/dev/null || true
+            '''
+        }
+
+        success {
+            echo 'Jenkins CI/CD Pipeline Successful!'
+        }
+
+        failure {
+            echo 'Jenkins CI/CD Pipeline Failed!'
         }
     }
 }
