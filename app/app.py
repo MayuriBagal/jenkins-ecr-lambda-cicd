@@ -1,4 +1,5 @@
 from flask import Flask, jsonify
+import serverless_wsgi
 
 app = Flask(__name__)
 
@@ -13,10 +14,8 @@ def home():
 def health():
     return jsonify({"status": "healthy"})
 
+def handler(event, context):
+    return serverless_wsgi.handle_request(app, event, context)
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=5000)
-
-from mangum import Mangum
-
-handler = Mangum(app, lifespan="off")
