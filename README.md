@@ -88,4 +88,6 @@ Project Screenshots
   ecr-images.png)
 
 - AWS Lambda Deployment
+  ![AWS Lambda Deployment](
+  lambda-deployment.png)
 - Successful Lambda Health Test
