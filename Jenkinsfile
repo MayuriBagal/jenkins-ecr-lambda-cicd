@@ -33,16 +33,19 @@ pipeline {
 
                     try {
                         sh """
-                            docker run -d \
-                            --name ${testName} \
+                            docker run -d --name ${testName} \
+                            -p 9000:8080 \
                             ${IMAGE_NAME}:${BUILD_NUMBER}
                         """
 
                         sh 'sleep 5'
 
-                        sh """
-                            docker exec ${testName} python -c "import urllib.request; print(urllib.request.urlopen('http://localhost:5000/health').read().decode())"
-                        """
+                        sh '''
+                            curl -s -X POST \
+                            http://host.docker.internal:9000/2015-03-31/functions/function/invocations \
+                            -d '{"version":"2.0","routeKey":"GET /health","rawPath":"/health","rawQueryString":"","headers":{},"requestContext":{"http":{"method":"GET","path":"/health"}},"isBase64Encoded":false}' \
+                            | grep healthy
+                        '''
                     } finally {
                         sh "docker rm -f ${testName} || true"
                     }
@@ -50,7 +53,7 @@ pipeline {
             }
         }
 
-        stage('Login to AWS ECR and Push Image') {
+        stage('Push Image to AWS ECR') {
             steps {
                 withCredentials([usernamePassword(
                     credentialsId: 'aws-ecr-credentials',
